@@ -10,14 +10,9 @@ class AttackPredictor:
     """
     Predict if a request is an attack using trained model.
     
-    The model was trained with 20 features selected via SelectKBest from
-    an initial 23 engineered features. Removed features:
-    - path_special_chars
-    - suspicious_headers
-    - sql_injection_score
-    
-    Features are defined in config.FEATURE_NAMES and must match
-    the training data from v0.1.1 feature engineering pipeline.
+    The v0.2 model is trained on raw request-level features extracted by
+    FeatureExtractor. If the loaded model exposes feature_names_in_, that schema
+    is used to avoid config/model drift.
     """
     
     def __init__(self, model):
@@ -28,10 +23,22 @@ class AttackPredictor:
             model: Trained scikit-learn classifier
         """
         self.model = model
-        self.features = config.FEATURE_NAMES
+        self.features = self._resolve_feature_names()
         
         logger.info(f"AttackPredictor initialized with {len(self.features)} features")
         logger.debug(f"Features: {self.features}")
+
+    def _resolve_feature_names(self) -> list:
+        feature_names = getattr(self.model, "feature_names_in_", None)
+        if feature_names is not None:
+            return list(feature_names)
+
+        booster = getattr(self.model, "get_booster", lambda: None)()
+        booster_features = getattr(booster, "feature_names", None)
+        if booster_features:
+            return list(booster_features)
+
+        return list(config.FEATURE_NAMES)
 
     def predict(self, data: dict) -> int:
         """

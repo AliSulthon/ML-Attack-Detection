@@ -1,0 +1,150 @@
+{
+  "metadata": {
+    "model_name": "XGBoost raw HTTP request detector",
+    "version": "v0.2.0",
+    "created_at": "2026-06-15T14:01:30.338237+00:00",
+    "model_path": "models/attack-detection-v0.2.0.pkl",
+    "feature_count": 32,
+    "feature_names": [
+      "method_encoded",
+      "path_length",
+      "path_depth",
+      "path_special_chars",
+      "path_encoded_chars",
+      "query_length",
+      "query_param_count",
+      "query_special_chars",
+      "suspicious_path",
+      "header_count",
+      "user_agent_length",
+      "suspicious_headers",
+      "body_length",
+      "body_contains_code",
+      "body_special_chars_ratio",
+      "sql_injection_score",
+      "xss_score",
+      "command_injection_score",
+      "path_traversal_score",
+      "sensitive_file_score",
+      "admin_probe_score",
+      "has_url_encoding",
+      "has_double_encoding",
+      "has_directory_traversal",
+      "has_script_tag",
+      "has_command_injection",
+      "has_sensitive_file_access",
+      "attack_signature_score",
+      "hour",
+      "day_of_week",
+      "is_business_hours",
+      "is_night_time"
+    ],
+    "dataset_rows": 67933,
+    "label_counts": {
+      "Normal": 39699,
+      "Attack": 28234
+    },
+    "source_counts": {
+      "csic_anomalous": {
+        "0": 0,
+        "1": 25065
+      },
+      "csic_normal": {
+        "0": 36000,
+        "1": 0
+      },
+      "ojs_labeled": {
+        "0": 3287,
+        "1": 3125
+      },
+      "synthetic_ojs_attack": {
+        "0": 0,
+        "1": 44
+      },
+      "synthetic_ojs_normal": {
+        "0": 412,
+        "1": 0
+      }
+    },
+    "metrics": {
+      "accuracy": 0.8943,
+      "precision": 0.8355,
+      "recall": 0.9285,
+      "f1_score": 0.8796,
+      "roc_auc": 0.9682,
+      "true_negatives": 6908,
+      "false_positives": 1032,
+      "false_negatives": 404,
+      "true_positives": 5243
+    },
+    "smoke_tests": [
+      {
+        "name": "normal_ojs_search",
+        "expected": 0,
+        "prediction": 0,
+        "attack_probability": 0.2443,
+        "passed": true
+      },
+      {
+        "name": "sql_injection",
+        "expected": 1,
+        "prediction": 1,
+        "attack_probability": 0.9996,
+        "passed": true
+      },
+      {
+        "name": "xss",
+        "expected": 1,
+        "prediction": 1,
+        "attack_probability": 0.9988,
+        "passed": true
+      },
+      {
+        "name": "path_traversal",
+        "expected": 1,
+        "prediction": 1,
+        "attack_probability": 0.9976,
+        "passed": true
+      },
+      {
+        "name": "zap_scanner",
+        "expected": 1,
+        "prediction": 1,
+        "attack_probability": 0.9975,
+        "passed": true
+      }
+    ],
+    "notes": [
+      "Trained on raw request features from FeatureExtractor; no scaler/SelectKBest is required at inference.",
+      "CSIC 2010 provides the external HTTP request base; OJS labeled rows and synthetic OJS examples adapt the model to this project.",
+      "IP-derived label leakage features from v0.1.1 are intentionally removed."
+    ]
+  },
+  "classification_report": {
+    "Normal": {
+      "precision": 0.9447483588621444,
+      "recall": 0.8700251889168765,
+      "f1-score": 0.9058484133228429,
+      "support": 7940.0
+    },
+    "Attack": {
+      "precision": 0.8355378486055777,
+      "recall": 0.928457588099876,
+      "f1-score": 0.879550411004865,
+      "support": 5647.0
+    },
+    "accuracy": 0.8943107382056378,
+    "macro avg": {
+      "precision": 0.890143103733861,
+      "recall": 0.8992413885083763,
+      "f1-score": 0.892699412163854,
+      "support": 13587.0
+    },
+    "weighted avg": {
+      "precision": 0.8993585192052053,
+      "recall": 0.8943107382056378,
+      "f1-score": 0.8949184936135899,
+      "support": 13587.0
+    }
+  }
+}

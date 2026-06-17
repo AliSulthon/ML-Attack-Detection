@@ -313,7 +313,7 @@ def insert_prediction(data: dict):
 # Note: These functions support both SQLite and PostgreSQL but with simplified functionality
 # Full features (e.g., timezone conversion, advanced filtering) only available with PostgreSQL
 
-def update_label(prediction_id: int, label: str):
+def update_label(prediction_id: int, label: Optional[str]):
     """Update the label (ground truth) for a prediction."""
     db_type = get_db_type(DATABASE_URL)
     
@@ -335,7 +335,7 @@ def update_label(prediction_id: int, label: str):
                 )
                 conn.commit()
         
-        logger.info(f"Updated label for prediction {prediction_id}: {label}")
+        logger.info(f"Updated label for prediction {prediction_id}: {label or 'NULL'}")
     except Exception as e:
         logger.error(f"Failed to update label: {str(e)}")
         raise

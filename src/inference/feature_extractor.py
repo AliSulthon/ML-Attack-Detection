@@ -1,72 +1,148 @@
 import re
 import json
-from datetime import datetime
-from urllib.parse import parse_qs
+from urllib.parse import unquote, urlsplit
 import pandas as pd
 from typing import Dict, Any
 
 class FeatureExtractor:
     """
-    Extract 23 engineered features matching the feature_engineering notebook.
-    Features aligned with v0.1.1 OJS access log ML pipeline.
+    Extract request-level HTTP features for attack detection.
+
+    The v0.2 model is trained on these raw features directly. Do not scale or
+    select features outside this class unless the same transformer is shipped
+    with the model.
     """
 
     # Suspicious patterns in paths
-    SUSPICIOUS_PATTERNS = ['eval', 'exec', 'system', 'shell', 'cmd', 'bash', 'php', 'sql']
+    SUSPICIOUS_PATTERNS = ['eval', 'exec', 'system', 'shell', 'cmd', 'bash', 'sql']
     
     # SQL injection patterns
-    SQL_PATTERNS = ['union', 'select', 'drop', 'insert', 'update', 'delete', 'or', '--']
+    SQL_PATTERNS = [
+        'union select', 'union', 'select', 'drop', 'insert', 'update',
+        'delete', ' or ', "'or", '"or', '--', '/*', '*/',
+        'sleep(', 'benchmark(', 'information_schema', 'xp_'
+    ]
+
+    XSS_PATTERNS = [
+        '<script', '</script', 'javascript:', 'onerror=', 'onload=',
+        'alert(', 'document.cookie', '%3cscript', '&lt;script'
+    ]
+
+    COMMAND_PATTERNS = [
+        'cmd=', 'exec=', 'system(', 'shell_exec', 'passthru',
+        '/bin/', 'bash', 'powershell', 'wget ', 'curl '
+    ]
+
+    TRAVERSAL_PATTERNS = ['../', '..\\', '%2e%2e', '%252e%252e']
+
+    SENSITIVE_FILE_PATTERNS = [
+        '/etc/passwd', 'boot.ini', 'win.ini', '.env', '/.git',
+        'config.php', 'web.config'
+    ]
+
+    ADMIN_PROBE_PATTERNS = [
+        'wp-admin', 'wp-login', 'phpmyadmin', 'adminer.php',
+        '/manager/html', '/server-status'
+    ]
     
     # Suspicious tools in user agent
     SUSPICIOUS_TOOLS = ['curl', 'wget', 'python', 'sqlmap']
+
+    # Headers injected by the local mirror/proxy. They are transport metadata,
+    # not part of the browser request shape the model should learn from.
+    PROXY_HEADER_NAMES = {
+        'x-original-uri',
+        'x-real-ip',
+        'x-forwarded-for',
+        'x-original-ip',
+        'x-original-method',
+        'x-host',
+        'x-forwarded-proto',
+        'x-request-id',
+    }
     
     # Code indicators in body
-    CODE_KEYWORDS = ['<?php', 'shell_exec', 'base64']
+    CODE_KEYWORDS = ['<?php', 'shell_exec', 'base64', '<script', 'javascript:']
+
+    # High-confidence signatures for request scanners and common web attacks.
+    ATTACK_SIGNATURES = [
+        'zaproxy', 'owasp zap', 'zap scanner', 'sqlmap', 'nikto', 'nmap',
+        'union select', ' or 1=1', "' or '1'='1", '" or "1"="1',
+        '../', '..\\', '%2e%2e', '%252e%252e',
+        '<script', '%3cscript', 'javascript:',
+        'cmd=', 'exec=', 'system(', 'shell_exec', '/etc/passwd',
+        'wp-admin', 'phpmyadmin', '.env',
+    ]
 
     def extract_from_raw(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Extract all 23 features from raw HTTP request data.
+        Extract all 32 features from raw HTTP request data.
         
         Args:
             data: Dict with keys: path, query, body, headers, ip, timestamp (optional)
         
         Returns:
-            Dict with all 23 engineered features
+            Dict with all 32 engineered features
         """
-        path = str(data.get("path", ""))
-        query = str(data.get("query", ""))
+        method = str(data.get("method", "GET")).upper()
+        path, query = self._normalize_path_query(
+            str(data.get("path", "")),
+            str(data.get("query", "")),
+        )
         body = str(data.get("body", ""))
         headers = self._parse_headers(data.get("headers", {}))
-        ip = data.get("ip", "")
+        model_headers = self._filter_model_headers(headers)
         timestamp = data.get("timestamp")
 
         features = {}
+        payload_text = " ".join([path, query, body]).lower()
+        raw_text = " ".join([payload_text, self._headers_to_text(model_headers)]).lower()
+        decoded_payload_text = unquote(unquote(payload_text))
+        decoded_text = unquote(unquote(raw_text))
+        url_text = f"{path}?{query}".lower()
+        decoded_url_text = unquote(unquote(url_text))
 
-        # ========== Section 2: URL/Path Features (5 features - path_special_chars removed by SelectKBest) ==========
+        features['method_encoded'] = self._encode_method(method)
+
+        # URL/path features
+        features['path_length'] = len(path)
         features['path_depth'] = path.count('/')
-        # Removed: features['path_special_chars'] = len(re.findall(r'[^\w/.-]', path))  # Not selected by SelectKBest
+        features['path_special_chars'] = len(re.findall(r'[^\w/.-]', path))
         features['path_encoded_chars'] = path.count('%')
+        features['query_length'] = len(query)
         features['query_param_count'] = query.count('&') + (1 if query and query != '' else 0)
         features['query_special_chars'] = len(re.findall(r'[^\w&=.]', query))
-        features['suspicious_path'] = sum(1 for p in self.SUSPICIOUS_PATTERNS if p.lower() in path.lower())
+        features['suspicious_path'] = sum(1 for p in self.SUSPICIOUS_PATTERNS if p.lower() in decoded_url_text)
 
-        # ========== Section 3: HTTP Header Features (2 features - suspicious_headers removed by SelectKBest) ==========
-        features['header_count'] = len(headers)
-        features['user_agent_length'] = len(headers.get('User-Agent', ''))
-        # Removed: features['suspicious_headers'] = self._check_suspicious_headers(headers)  # Not selected by SelectKBest
+        # Header features
+        features['header_count'] = len(model_headers)
+        user_agent = self._get_header(model_headers, 'User-Agent')
+        features['user_agent_length'] = len(user_agent)
+        features['suspicious_headers'] = self._check_suspicious_headers(model_headers)
 
-        # ========== Section 4: Request Body Analysis (2 features) ==========
+        # Body features
+        features['body_length'] = len(body)
         features['body_contains_code'] = 1 if any(kw in body.lower() for kw in self.CODE_KEYWORDS) else 0
         features['body_special_chars_ratio'] = len(re.findall(r'[^\w\s]', body)) / max(len(body), 1)
 
-        # ========== Section 5: IP-based Features (3 features) ==========
-        # Note: These require statistical info from training data
-        # For real-time prediction, use pre-computed IP statistics
-        features['ip_attack_rate'] = 0.0  # Will be filled from IP statistics
-        features['ip_request_count'] = 1.0  # Will be filled from IP statistics
-        features['is_high_risk_ip'] = 0  # Will be filled from IP statistics
+        # Attack-pattern features
+        features['sql_injection_score'] = self._score_patterns(decoded_payload_text, self.SQL_PATTERNS)
+        features['xss_score'] = self._score_patterns(decoded_payload_text, self.XSS_PATTERNS)
+        features['command_injection_score'] = self._score_patterns(decoded_payload_text, self.COMMAND_PATTERNS)
+        features['path_traversal_score'] = self._score_patterns(decoded_payload_text, self.TRAVERSAL_PATTERNS)
+        features['sensitive_file_score'] = self._score_patterns(decoded_payload_text, self.SENSITIVE_FILE_PATTERNS)
+        features['admin_probe_score'] = self._score_patterns(decoded_payload_text, self.ADMIN_PROBE_PATTERNS)
 
-        # ========== Section 6: Time-based Features (5 features) ==========
+        # Encoding and binary pattern features
+        features['has_url_encoding'] = 1 if '%' in url_text or '%' in body else 0
+        features['has_double_encoding'] = 1 if '%25' in decoded_text else 0
+        features['has_directory_traversal'] = 1 if features['path_traversal_score'] > 0 else 0
+        features['has_script_tag'] = 1 if features['xss_score'] > 0 else 0
+        features['has_command_injection'] = 1 if features['command_injection_score'] > 0 else 0
+        features['has_sensitive_file_access'] = 1 if features['sensitive_file_score'] > 0 else 0
+        features['attack_signature_score'] = self._score_patterns(decoded_text, self.ATTACK_SIGNATURES)
+
+        # Time features
         if timestamp:
             try:
                 if isinstance(timestamp, str):
@@ -87,16 +163,44 @@ class FeatureExtractor:
             features['day_of_week'] = 0
             features['is_business_hours'] = 0
             features['is_night_time'] = 0
-        
-        features['request_freq_per_hour'] = 1  # Will be filled from historical data
-
-        # ========== Section 7: Encoding & Pattern Detection (4 features - sql_injection_score removed by SelectKBest) ==========
-        features['has_url_encoding'] = 1 if '%' in path else 0
-        features['has_double_encoding'] = 1 if '%25' in path else 0
-        features['has_directory_traversal'] = 1 if '../' in path else 0
-        # Removed: sql_injection_score (not selected by SelectKBest)
 
         return features
+
+    def is_obvious_attack(self, data: Dict[str, Any]) -> bool:
+        """Fast high-confidence guard for scanner traffic and common payloads."""
+        path, query = self._normalize_path_query(
+            str(data.get("path", "")),
+            str(data.get("query", "")),
+        )
+        body = str(data.get("body", ""))
+        headers = self._parse_headers(data.get("headers", {}))
+        header_text = self._headers_to_text(headers)
+        user_agent = self._get_header(headers, "User-Agent").lower()
+
+        if "zaproxy" in user_agent or "owasp zap" in user_agent or user_agent.strip() == "zap":
+            return True
+
+        raw_text = " ".join([path, query, body, header_text]).lower()
+        decoded_once = unquote(raw_text)
+        decoded_twice = unquote(decoded_once)
+
+        return any(sig in decoded_twice for sig in self.ATTACK_SIGNATURES)
+
+    def _normalize_path_query(self, path: str, query: str) -> tuple[str, str]:
+        """Split query out of mirrored X-Original-Uri values when needed."""
+        if "?" not in path:
+            return path, query
+
+        parsed = urlsplit(path)
+        clean_path = parsed.path or path
+
+        if not parsed.query:
+            return clean_path, query
+        if not query:
+            return clean_path, parsed.query
+        if parsed.query in query:
+            return clean_path, query
+        return clean_path, f"{query}&{parsed.query}"
 
     def _parse_headers(self, headers) -> Dict[str, str]:
         """Parse headers from string or dict format."""
@@ -113,10 +217,46 @@ class FeatureExtractor:
         
         return {}
 
+    def _get_header(self, headers: Dict[str, str], name: str) -> str:
+        for key, value in headers.items():
+            if str(key).lower() == name.lower():
+                return str(value)
+        return ""
+
+    def _headers_to_text(self, headers: Dict[str, str]) -> str:
+        return " ".join(f"{k}: {v}" for k, v in headers.items())
+
+    def _filter_model_headers(self, headers: Dict[str, str]) -> Dict[str, str]:
+        filtered = {}
+        for key, value in headers.items():
+            key_text = str(key)
+            key_lower = key_text.lower()
+            if key_lower in self.PROXY_HEADER_NAMES:
+                continue
+            if key_lower == "host" and str(value).startswith("traffic-extractor-local"):
+                continue
+            filtered[key_text] = str(value)
+        return filtered
+
+    def _score_patterns(self, text: str, patterns: list[str]) -> int:
+        return sum(1 for pattern in patterns if pattern.lower() in text)
+
+    def _encode_method(self, method: str) -> int:
+        methods = {
+            "GET": 0,
+            "POST": 1,
+            "PUT": 2,
+            "DELETE": 3,
+            "PATCH": 4,
+            "HEAD": 5,
+            "OPTIONS": 6,
+        }
+        return methods.get(method.upper(), 7)
+
     def _check_suspicious_headers(self, headers: Dict[str, str]) -> int:
         """Check for suspicious patterns in headers."""
         suspicious_count = 0
-        user_agent = headers.get('User-Agent', '').lower()
+        user_agent = self._get_header(headers, 'User-Agent').lower()
         
         if any(tool in user_agent for tool in self.SUSPICIOUS_TOOLS):
             suspicious_count += 1
@@ -125,24 +265,18 @@ class FeatureExtractor:
 
     @staticmethod
     def get_feature_names():
-        """Return list of 20 feature names selected by trained model.
-        
-        Model was trained with SelectKBest and selected 20 out of 23 engineered features.
-        Removed features: path_special_chars, suspicious_headers, sql_injection_score
-        """
+        """Return the raw HTTP feature schema used by the v0.2 model."""
         return [
-            # URL/Path Features (5)
-            'path_depth', 'path_encoded_chars', 'query_param_count',
+            'method_encoded',
+            'path_length', 'path_depth', 'path_special_chars', 'path_encoded_chars',
+            'query_length', 'query_param_count',
             'query_special_chars', 'suspicious_path',
-            # HTTP Header Features (2)
-            'header_count', 'user_agent_length',
-            # Request Body Features (2)
-            'body_contains_code', 'body_special_chars_ratio',
-            # IP-based Features (3)
-            'ip_attack_rate', 'ip_request_count', 'is_high_risk_ip',
-            # Time-based Features (5)
+            'header_count', 'user_agent_length', 'suspicious_headers',
+            'body_length', 'body_contains_code', 'body_special_chars_ratio',
+            'sql_injection_score', 'xss_score', 'command_injection_score',
+            'path_traversal_score', 'sensitive_file_score', 'admin_probe_score',
+            'has_url_encoding', 'has_double_encoding', 'has_directory_traversal',
+            'has_script_tag', 'has_command_injection', 'has_sensitive_file_access',
+            'attack_signature_score',
             'hour', 'day_of_week', 'is_business_hours', 'is_night_time',
-            'request_freq_per_hour',
-            # Encoding & Pattern Features (4)
-            'has_url_encoding', 'has_double_encoding', 'has_directory_traversal'
         ]

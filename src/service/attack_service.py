@@ -38,7 +38,12 @@ class AttackService(attack_pb2_grpc.AttackDetectionServicer):
         features = self.extractor.extract_from_raw(raw_data)
         logger.debug(f"Extracted features: {features}")
 
-        result = self.predictor.predict(features)
+        obvious_attack = self.extractor.is_obvious_attack(raw_data)
+        if obvious_attack:
+            result = 1
+            logger.info("High-confidence attack signature detected; overriding model prediction")
+        else:
+            result = self.predictor.predict(features)
         label = "Normal" if result == 0 else "Attack"
         
         # Classify attack type jika terdeteksi sebagai attack

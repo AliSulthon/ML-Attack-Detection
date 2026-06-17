@@ -25,7 +25,7 @@ class Config:
     # ========== Model Configuration ==========
     MODEL_PATH = os.getenv(
         "MODEL_PATH",
-        "models/attack-detection-v0.1.1.pkl"
+        "models/attack-detection-v0.2.0.pkl"
     )
     
     # Attack Classification Model
@@ -84,31 +84,27 @@ class Config:
     )
     
     # ========== Feature Configuration ==========
-    # Number of features expected by the model
-    # Model was trained with SelectKBest and selected 20 out of 23 engineered features
-    NUM_FEATURES = 20
+    # Number of raw HTTP features expected by the v0.2 model
+    NUM_FEATURES = 32
     
-    # Feature names (must match training data)
-    # These are the 20 features selected by the trained model
+    # Feature names (must match training data and FeatureExtractor.get_feature_names)
     FEATURE_NAMES = [
-        # URL/Path Features (5 out of 6)
-        'path_depth', 'path_encoded_chars', 'query_param_count',
+        'method_encoded',
+        'path_length', 'path_depth', 'path_special_chars', 'path_encoded_chars',
+        'query_length', 'query_param_count',
         'query_special_chars', 'suspicious_path',
-        # HTTP Header Features (2 out of 3)
-        'header_count', 'user_agent_length',
-        # Request Body Features (2)
-        'body_contains_code', 'body_special_chars_ratio',
-        # IP-based Features (3)
-        'ip_attack_rate', 'ip_request_count', 'is_high_risk_ip',
-        # Time-based Features (5)
+        'header_count', 'user_agent_length', 'suspicious_headers',
+        'body_length', 'body_contains_code', 'body_special_chars_ratio',
+        'sql_injection_score', 'xss_score', 'command_injection_score',
+        'path_traversal_score', 'sensitive_file_score', 'admin_probe_score',
+        'has_url_encoding', 'has_double_encoding', 'has_directory_traversal',
+        'has_script_tag', 'has_command_injection', 'has_sensitive_file_access',
+        'attack_signature_score',
         'hour', 'day_of_week', 'is_business_hours', 'is_night_time',
-        'request_freq_per_hour',
-        # Encoding & Pattern Features (4 out of 5)
-        'has_url_encoding', 'has_double_encoding', 'has_directory_traversal'
     ]
     
-    # Features NOT selected by the model (removed by SelectKBest)
-    REMOVED_FEATURES = ['path_special_chars', 'suspicious_headers', 'sql_injection_score']
+    # Kept for backward compatibility with older scripts.
+    REMOVED_FEATURES = []
     
     # ========== Data Configuration ==========
     DATA_DIR = os.getenv(

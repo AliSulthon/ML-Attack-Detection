@@ -1,0 +1,26 @@
+services:
+  attack-detection-local:
+    build:
+      context: .
+      dockerfile: Dockerfile.local
+    container_name: attack-detection-local
+    ports:
+      - "50051:50051"
+      - "8000:8000"
+    environment:
+      MODEL_PATH: /app/models/attack-detection-v0.2.0.pkl
+      DATABASE_URL: sqlite:///app/runtime/predictions.db
+      GRPC_PORT: "50051"
+      GRPC_WORKERS: "10"
+      REST_PORT: "8000"
+      REST_HOST: 0.0.0.0
+      REST_RELOAD: "false"
+      LOG_LEVEL: INFO
+      LOG_DIR: /app/logs
+      ENV: development
+      PYTHONPATH: /app/src
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ./logs:/app/logs
+      - ./models:/app/models:ro
+      - ./runtime:/app/runtime

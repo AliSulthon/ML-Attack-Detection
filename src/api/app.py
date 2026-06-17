@@ -25,7 +25,7 @@ def startup():
 
 
 class LabelUpdate(BaseModel):
-    label: str  # "Normal" | "Attack"
+    label: Optional[str]  # "Normal" | "Attack" | null
 
 
 @app.get("/api/stats")
@@ -92,8 +92,8 @@ def attack_statistics(
 
 @app.patch("/api/predictions/{prediction_id}/label")
 def label_prediction(prediction_id: int, body: LabelUpdate):
-    if body.label not in ("Normal", "Attack"):
-        raise HTTPException(status_code=400, detail="label must be 'Normal' or 'Attack'")
+    if body.label is not None and body.label not in ("Normal", "Attack"):
+        raise HTTPException(status_code=400, detail="label must be 'Normal', 'Attack', or null")
     update_label(prediction_id, body.label)
     return {"ok": True, "id": prediction_id, "label": body.label}
 
