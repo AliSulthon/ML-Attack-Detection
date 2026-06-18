@@ -8,7 +8,8 @@ services:
       - "50051:50051"
       - "8000:8000"
     environment:
-      MODEL_PATH: /app/models/attack-detection-v0.2.0.pkl
+      MODEL_PATH: /app/models/attack-detection-v0.3.7.pkl
+      ATTACK_PROBABILITY_THRESHOLD: "0.55"
       DATABASE_URL: sqlite:///app/runtime/predictions.db
       GRPC_PORT: "50051"
       GRPC_WORKERS: "10"

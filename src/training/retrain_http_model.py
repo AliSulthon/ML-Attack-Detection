@@ -27,7 +27,8 @@ from inference.feature_extractor import FeatureExtractor
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CSIC_DIR = REPO_ROOT / "data" / "external" / "csic_2010"
 OJS_LABELED_PATH = REPO_ROOT / "data" / "processed" / "v0.1.1" / "eda_cleaned_data.csv"
-OUT_DIR = REPO_ROOT / "data" / "processed" / "v0.2.0"
+DEFAULT_VERSION = "v0.3.7"
+ATTACK_THRESHOLD = 0.55
 MODELS_DIR = REPO_ROOT / "models"
 REPORTS_DIR = REPO_ROOT / "reports"
 
@@ -151,8 +152,14 @@ def build_synthetic_ojs_requests() -> pd.DataFrame:
     normal_targets = [
         "/index.php/index",
         "/index.php/index/login",
+        "/index.php/index/login?source=",
+        "/index.php/index/about/aboutThisPublishingSystem",
+        "/index.php/index/about/submissions",
+        "/index.php/index/about/editorialTeam",
+        "/index.php/index/about/contact",
         "/index.php/index/issue/archive",
         "/index.php/index/user/register",
+        "/index.php/index/user/lostPassword",
         "/index.php/index/$$$call$$$/page/page/css?name=stylesheet",
         "/index.php/index/$$$call$$$/page/page/js?name=script",
         "/index.php/index/$$$call$$$/page/page/css?name=font",
@@ -199,6 +206,46 @@ def build_synthetic_ojs_requests() -> pd.DataFrame:
         f"/index.php/index/article/download/{article_id}/{article_id + 10}"
         for article_id in range(1, 25)
     )
+    public_journal_routes = [
+        "/index",
+        "/about",
+        "/about/submissions",
+        "/about/privacy",
+        "/about/contact",
+        "/search",
+        "/issue/current",
+        "/issue/archive",
+        "/catalog/category",
+        "/information/readers",
+        "/information/authors",
+        "/information/librarians",
+    ]
+    for journal in ["tes", "index"]:
+        normal_targets.extend(f"/{journal}{route}" for route in public_journal_routes)
+        normal_targets.extend(f"/{journal}/search?query={term}" for term in search_terms)
+        normal_targets.extend(
+            f"/{journal}/article/view/{article_id}" for article_id in range(1, 25)
+        )
+        normal_targets.extend(
+            f"/{journal}/article/download/{article_id}/{article_id + 10}"
+            for article_id in range(1, 25)
+        )
+    ojs_api_queries = [
+        "status%5B%5D=4&status%5B%5D=3&status%5B%5D=5&searchPhrase=&count=30&offset=0&_=1781756265815",
+        "status=1&searchPhrase=&count=30&offset=0&_=1781756265814",
+        "status=1&assignedTo=-1&searchPhrase=&count=30&offset=0&_=1781756265813",
+        "status=3&assignedTo=-1&searchPhrase=journal&count=30&offset=0",
+        "status=4&assignedTo=2&searchPhrase=&count=20&offset=20",
+        "searchPhrase=&count=30&offset=0",
+    ]
+    ojs_api_paths = [
+        "/tes/api/v1/_submissions",
+        "/index.php/tes/api/v1/_submissions",
+        "/index.php/index/api/v1/_submissions",
+        "/index.php/index/api/v1/submissions",
+    ]
+    for api_path in ojs_api_paths:
+        normal_targets.extend(f"{api_path}?{query}" for query in ojs_api_queries)
 
     attack_paths = [
         "/index.php/index/search/search?query=%27%20OR%201%3D1--",
@@ -216,7 +263,19 @@ def build_synthetic_ojs_requests() -> pd.DataFrame:
 
     rows = []
     normal_headers = [
+        {"User-Agent": "Mozilla/5.0"},
         {"User-Agent": "Mozilla/5.0", "Accept": "text/html"},
+        {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9",
+            "Accept-Encoding": "gzip, deflate, br, zstd",
+            "Sec-Fetch-Site": "same-origin",
+            "Sec-Fetch-Mode": "navigate",
+            "Sec-Fetch-Dest": "document",
+            "Sec-Fetch-User": "?1",
+            "Upgrade-Insecure-Requests": "1",
+        },
         {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
             "Accept": "text/html,application/xhtml+xml",
@@ -260,14 +319,120 @@ def build_synthetic_ojs_requests() -> pd.DataFrame:
             "username=author&password=correct-horse&remember=1",
         ),
         (
+            "/index.php/index/login/signIn",
+            "username=admin&password=admin&remember=1",
+        ),
+        (
+            "/index.php/index/login/signIn",
+            "csrfToken=normalcsrf123&username=editor&password=journal123&remember=1&source=",
+        ),
+        (
+            "/index.php/index/login/signIn",
+            "csrfToken=normalcsrf456&username=author%40example.com&password=correct%20horse%20battery&remember=0&source=%2Findex.php%2Findex",
+        ),
+        (
+            "/index.php/index/login/signIn",
+            "csrfToken=normalcsrf789&username=reviewer&password=reviewer-pass&remember=1&source=%2Findex.php%2Findex%2Fabout",
+        ),
+        (
+            "/index.php/index/login/signIn",
+            "username=&password=&remember=1",
+        ),
+        (
+            "/index.php/index/login/signIn",
+            "username=author&password=***REDACTED***&remember=1",
+        ),
+        (
+            "/index.php/index/login/signIn",
+            "csrfToken=normalcsrf123&username=author&password=***REDACTED***&remember=1&source=",
+        ),
+        (
             "/index.php/index/user/register",
             "username=newauthor&email=author%40example.com&givenName=Ana&familyName=Researcher",
+        ),
+        (
+            "/index.php/index/user/register",
+            "csrfToken=register123&username=reader01&password=StrongPass123&password2=StrongPass123&email=reader%40example.com&givenName=Reader&familyName=One&affiliation=University&country=ID",
+        ),
+        (
+            "/index.php/index/user/lostPassword",
+            "email=author%40example.com",
         ),
         (
             "/index.php/index/search/search",
             "query=open+journal&authors=&title=&abstract=&dateFromYear=&dateToYear=",
         ),
     ]
+    for idx in range(1, 41):
+        normal_posts.append(
+            (
+                "/index.php/index/login/signIn",
+                (
+                    f"csrfToken=normalcsrf{idx:03d}"
+                    f"&username=user{idx}%40example.com"
+                    f"&password=SafePass{idx}word"
+                    f"&remember={idx % 2}"
+                    f"&source=%2Findex.php%2Findex%2Fabout"
+                ),
+            )
+        )
+        normal_posts.append(
+            (
+                "/index.php/index/login/signIn",
+                (
+                    f"csrfToken=normalcsrfredacted{idx:03d}"
+                    f"&username=user{idx}%40example.com"
+                    f"&password=***REDACTED***"
+                    f"&remember={idx % 2}"
+                    f"&source=%2Findex.php%2Findex%2Fabout"
+                ),
+            )
+        )
+        normal_posts.append(
+            (
+                "/index.php/index/login/signIn",
+                (
+                    f"csrfToken=normalcsrf{idx + 100:03d}"
+                    f"&username=author{idx}"
+                    f"&password=correct%20horse%20battery%20{idx}"
+                    f"&remember={idx % 2}"
+                    f"&source=%2Findex.php%2Findex%2Flogin"
+                ),
+            )
+        )
+
+    for idx in range(1, 31):
+        normal_posts.append(
+            (
+                "/index.php/index/user/register",
+                (
+                    f"csrfToken=register{idx:03d}"
+                    f"&username=reader{idx:02d}"
+                    f"&password=StrongPass{idx}123"
+                    f"&password2=StrongPass{idx}123"
+                    f"&email=reader{idx}%40example.com"
+                    f"&givenName=Reader{idx}"
+                    f"&familyName=Journal"
+                    f"&affiliation=University%20Research%20Center"
+                    f"&country=ID"
+                ),
+            )
+        )
+
+    for idx, term in enumerate(search_terms, start=1):
+        normal_posts.append(
+            (
+                "/index.php/index/search/search",
+                (
+                    f"query={term}"
+                    f"&authors=author{idx}"
+                    f"&title=journal%20article"
+                    f"&abstract=research%20publication"
+                    f"&dateFromYear=2020"
+                    f"&dateToYear=2026"
+                ),
+            )
+        )
     for target, body in normal_posts:
         split = urlsplit(target)
         for headers in normal_headers:
@@ -282,6 +447,45 @@ def build_synthetic_ojs_requests() -> pd.DataFrame:
                     "body": body,
                     "label": 0,
                     "source": "synthetic_ojs_normal",
+                }
+            )
+
+    attack_posts = [
+        (
+            "/index.php/index/login/signIn",
+            "username=admin%27--&password=x",
+        ),
+        (
+            "/index.php/index/login/signIn",
+            "username=admin%27%20OR%201%3D1--&password=x",
+        ),
+        (
+            "/index.php/index/login/signIn",
+            "csrfToken=x&username=%27%20OR%20%271%27%3D%271&password=x",
+        ),
+        (
+            "/index.php/index/user/register",
+            "username=%3Cscript%3Ealert(1)%3C%2Fscript%3E&email=x%40example.com",
+        ),
+        (
+            "/index.php/index/search/search",
+            "query=1%20UNION%20SELECT%20username,password%20FROM%20users",
+        ),
+    ]
+    for target, body in attack_posts:
+        split = urlsplit(target)
+        for headers in attack_headers:
+            rows.append(
+                {
+                    "timestamp": "",
+                    "ip": "",
+                    "method": "POST",
+                    "path": split.path,
+                    "query": split.query,
+                    "headers": headers,
+                    "body": body,
+                    "label": 1,
+                    "source": "synthetic_ojs_attack",
                 }
             )
 
@@ -345,7 +549,7 @@ def build_sample_weights(sources: pd.Series, labels: pd.Series) -> np.ndarray:
 
     weights[source_values.eq("ojs_labeled")] = 3.0
     weights[source_values.eq("synthetic_ojs_attack")] = 8.0
-    weights[source_values.eq("synthetic_ojs_normal")] = 14.0
+    weights[source_values.eq("synthetic_ojs_normal")] = 45.0
     weights[source_values.eq("ojs_labeled") & label_values.eq(0)] = 4.0
 
     return weights
@@ -381,8 +585,8 @@ def train_model(
 
 
 def evaluate(model: XGBClassifier, X_test: pd.DataFrame, y_test: pd.Series) -> dict:
-    y_pred = model.predict(X_test)
     y_proba = model.predict_proba(X_test)[:, 1]
+    y_pred = (y_proba >= ATTACK_THRESHOLD).astype(int)
     cm = confusion_matrix(y_test, y_pred, labels=[0, 1])
 
     return {
@@ -391,6 +595,7 @@ def evaluate(model: XGBClassifier, X_test: pd.DataFrame, y_test: pd.Series) -> d
         "recall": round(float(recall_score(y_test, y_pred, zero_division=0)), 4),
         "f1_score": round(float(f1_score(y_test, y_pred, zero_division=0)), 4),
         "roc_auc": round(float(roc_auc_score(y_test, y_proba)), 4),
+        "attack_probability_threshold": ATTACK_THRESHOLD,
         "true_negatives": int(cm[0, 0]),
         "false_positives": int(cm[0, 1]),
         "false_negatives": int(cm[1, 0]),
@@ -404,6 +609,17 @@ def evaluate(model: XGBClassifier, X_test: pd.DataFrame, y_test: pd.Series) -> d
 def smoke_test(model: XGBClassifier) -> list[dict]:
     extractor = FeatureExtractor()
     feature_names = extractor.get_feature_names()
+    browser_headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Accept-Encoding": "gzip, deflate, br, zstd",
+        "Sec-Fetch-Site": "same-origin",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-User": "?1",
+        "Upgrade-Insecure-Requests": "1",
+    }
     cases = [
         {
             "name": "normal_ojs_search",
@@ -417,6 +633,76 @@ def smoke_test(model: XGBClassifier) -> list[dict]:
             },
         },
         {
+            "name": "normal_ojs_about",
+            "expected": 0,
+            "request": {
+                "method": "GET",
+                "path": "/index.php/index/about",
+                "query": "",
+                "headers": {"User-Agent": "Mozilla/5.0", "Accept": "text/html"},
+                "body": "",
+            },
+        },
+        {
+            "name": "normal_ojs_login_get",
+            "expected": 0,
+            "request": {
+                "method": "GET",
+                "path": "/index.php/index/login",
+                "query": "",
+                "headers": {"User-Agent": "Mozilla/5.0", "Accept": "text/html"},
+                "body": "",
+            },
+        },
+        {
+            "name": "normal_ojs_journal_index",
+            "expected": 0,
+            "request": {
+                "method": "GET",
+                "path": "/tes/index",
+                "query": "",
+                "headers": browser_headers,
+                "body": "",
+            },
+        },
+        {
+            "name": "normal_ojs_journal_about",
+            "expected": 0,
+            "request": {
+                "method": "GET",
+                "path": "/tes/about",
+                "query": "",
+                "headers": browser_headers,
+                "body": "",
+            },
+        },
+        {
+            "name": "normal_ojs_journal_search",
+            "expected": 0,
+            "request": {
+                "method": "GET",
+                "path": "/tes/search",
+                "query": "",
+                "headers": browser_headers,
+                "body": "",
+            },
+        },
+        {
+            "name": "normal_ojs_login_post",
+            "expected": 0,
+            "request": {
+                "method": "POST",
+                "path": "/index.php/index/login/signIn",
+                "query": "",
+                "headers": {
+                    "User-Agent": "Mozilla/5.0",
+                    "Accept": "text/html",
+                    "Content-Type": "application/x-www-form-urlencoded",
+                },
+                "body": "csrfToken=normalcsrf123&username=author&password=correct-horse&remember=1&source=",
+            },
+        },
+        {
             "name": "sql_injection",
             "expected": 1,
             "request": {
@@ -425,6 +711,17 @@ def smoke_test(model: XGBClassifier) -> list[dict]:
                 "query": "id=1%20union%20select%20username,password%20from%20users",
                 "headers": {"User-Agent": "Mozilla/5.0"},
                 "body": "",
+            },
+        },
+        {
+            "name": "login_sql_injection",
+            "expected": 1,
+            "request": {
+                "method": "POST",
+                "path": "/index.php/index/login/signIn",
+                "query": "",
+                "headers": {"User-Agent": "Mozilla/5.0"},
+                "body": "username=admin%27%20OR%201%3D1--&password=x",
             },
         },
         {
@@ -468,6 +765,7 @@ def smoke_test(model: XGBClassifier) -> list[dict]:
         X = pd.DataFrame([{name: features.get(name, 0) for name in feature_names}])
         pred = int(model.predict(X)[0])
         proba = float(model.predict_proba(X)[0][1])
+        pred = 1 if proba >= ATTACK_THRESHOLD else 0
         results.append(
             {
                 "name": case["name"],
@@ -489,14 +787,15 @@ def save_outputs(
     smoke_results: list[dict],
     version: str,
 ) -> dict:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    out_dir = REPO_ROOT / "data" / "processed" / version
+    out_dir.mkdir(parents=True, exist_ok=True)
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
     raw_out = raw.copy()
     raw_out["headers"] = raw_out["headers"].apply(normalize_headers_for_dedup)
-    raw_path = OUT_DIR / "raw_http_requests.csv"
-    features_path = OUT_DIR / "features_raw_dataset.csv"
+    raw_path = out_dir / "raw_http_requests.csv"
+    features_path = out_dir / "features_raw_dataset.csv"
     model_path = MODELS_DIR / f"attack-detection-{version}.pkl"
     metadata_path = MODELS_DIR / f"attack-detection-{version}-metadata.json"
     report_path = REPORTS_DIR / f"attack-detection-{version}-report.json"
@@ -517,6 +816,7 @@ def save_outputs(
         "model_path": str(model_path.relative_to(REPO_ROOT)),
         "feature_count": len(X.columns),
         "feature_names": X.columns.tolist(),
+        "attack_probability_threshold": ATTACK_THRESHOLD,
         "dataset_rows": int(len(raw)),
         "label_counts": {
             "Normal": int((y == 0).sum()),
@@ -529,6 +829,7 @@ def save_outputs(
             "Trained on raw request features from FeatureExtractor; no scaler/SelectKBest is required at inference.",
             "CSIC 2010 provides the external HTTP request base; OJS labeled rows and synthetic OJS examples adapt the model to this project.",
             "IP-derived label leakage features from v0.1.1 are intentionally removed.",
+            f"Inference uses attack_probability_threshold={ATTACK_THRESHOLD} to reduce borderline OJS false positives.",
         ],
     }
 
@@ -557,8 +858,8 @@ def save_outputs(
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Retrain HTTP attack detector v0.2")
-    parser.add_argument("--version", default="v0.2.0")
+    parser = argparse.ArgumentParser(description="Retrain HTTP attack detector")
+    parser.add_argument("--version", default=DEFAULT_VERSION)
     args = parser.parse_args()
 
     raw = build_raw_dataset()

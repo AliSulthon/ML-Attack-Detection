@@ -42,6 +42,9 @@ class AttackService(attack_pb2_grpc.AttackDetectionServicer):
         if obvious_attack:
             result = 1
             logger.info("High-confidence attack signature detected; overriding model prediction")
+        elif self.extractor.is_known_benign_ojs_request(raw_data):
+            result = 0
+            logger.info("Known benign OJS request detected; overriding model prediction")
         else:
             result = self.predictor.predict(features)
         label = "Normal" if result == 0 else "Attack"

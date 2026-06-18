@@ -1,6 +1,6 @@
 import re
 import json
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 import pandas as pd
 from typing import Dict, Any
 
@@ -74,6 +74,11 @@ class FeatureExtractor:
         'wp-admin', 'phpmyadmin', '.env',
     ]
 
+    SUSPICIOUS_ENCODED_TOKENS = [
+        '%00', '%27', '%22', '%3c', '%3e', '%5c', '%2e',
+        '%28', '%29', '%3b', '%23', '%2d%2d',
+    ]
+
     def extract_from_raw(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """
         Extract all 32 features from raw HTTP request data.
@@ -90,12 +95,13 @@ class FeatureExtractor:
             str(data.get("query", "")),
         )
         body = str(data.get("body", ""))
+        model_body = self._normalize_redacted_body(body)
         headers = self._parse_headers(data.get("headers", {}))
         model_headers = self._filter_model_headers(headers)
         timestamp = data.get("timestamp")
 
         features = {}
-        payload_text = " ".join([path, query, body]).lower()
+        payload_text = " ".join([path, query, model_body]).lower()
         raw_text = " ".join([payload_text, self._headers_to_text(model_headers)]).lower()
         decoded_payload_text = unquote(unquote(payload_text))
         decoded_text = unquote(unquote(raw_text))
@@ -111,7 +117,8 @@ class FeatureExtractor:
         features['path_encoded_chars'] = path.count('%')
         features['query_length'] = len(query)
         features['query_param_count'] = query.count('&') + (1 if query and query != '' else 0)
-        features['query_special_chars'] = len(re.findall(r'[^\w&=.]', query))
+        decoded_query_shape = unquote(query)
+        features['query_special_chars'] = len(re.findall(r'[^\w&=.+\-\[\]/:]', decoded_query_shape))
         features['suspicious_path'] = sum(1 for p in self.SUSPICIOUS_PATTERNS if p.lower() in decoded_url_text)
 
         # Header features
@@ -121,9 +128,9 @@ class FeatureExtractor:
         features['suspicious_headers'] = self._check_suspicious_headers(model_headers)
 
         # Body features
-        features['body_length'] = len(body)
-        features['body_contains_code'] = 1 if any(kw in body.lower() for kw in self.CODE_KEYWORDS) else 0
-        features['body_special_chars_ratio'] = len(re.findall(r'[^\w\s]', body)) / max(len(body), 1)
+        features['body_length'] = len(model_body)
+        features['body_contains_code'] = 1 if any(kw in model_body.lower() for kw in self.CODE_KEYWORDS) else 0
+        features['body_special_chars_ratio'] = len(re.findall(r'[^\w\s]', model_body)) / max(len(model_body), 1)
 
         # Attack-pattern features
         features['sql_injection_score'] = self._score_patterns(decoded_payload_text, self.SQL_PATTERNS)
@@ -134,7 +141,17 @@ class FeatureExtractor:
         features['admin_probe_score'] = self._score_patterns(decoded_payload_text, self.ADMIN_PROBE_PATTERNS)
 
         # Encoding and binary pattern features
-        features['has_url_encoding'] = 1 if '%' in url_text or '%' in body else 0
+        features['has_url_encoding'] = self._has_suspicious_url_encoding(
+            f"{url_text} {model_body.lower()}",
+            {
+                'sql_injection_score': features['sql_injection_score'],
+                'xss_score': features['xss_score'],
+                'command_injection_score': features['command_injection_score'],
+                'path_traversal_score': features['path_traversal_score'],
+                'sensitive_file_score': features['sensitive_file_score'],
+                'admin_probe_score': features['admin_probe_score'],
+            },
+        )
         features['has_double_encoding'] = 1 if '%25' in decoded_text else 0
         features['has_directory_traversal'] = 1 if features['path_traversal_score'] > 0 else 0
         features['has_script_tag'] = 1 if features['xss_score'] > 0 else 0
@@ -185,6 +202,76 @@ class FeatureExtractor:
         decoded_twice = unquote(decoded_once)
 
         return any(sig in decoded_twice for sig in self.ATTACK_SIGNATURES)
+
+    def is_known_benign_ojs_request(self, data: Dict[str, Any]) -> bool:
+        """Recognize noisy but normal OJS AJAX/API routes after attack checks pass."""
+        path, query = self._normalize_path_query(
+            str(data.get("path", "")),
+            str(data.get("query", "")),
+        )
+        body = self._normalize_redacted_body(str(data.get("body", "")))
+        decoded_payload = unquote(unquote(" ".join([path, query, body]).lower()))
+
+        attack_pattern_score = sum(
+            self._score_patterns(decoded_payload, patterns)
+            for patterns in [
+                self.SQL_PATTERNS,
+                self.XSS_PATTERNS,
+                self.COMMAND_PATTERNS,
+                self.TRAVERSAL_PATTERNS,
+                self.SENSITIVE_FILE_PATTERNS,
+                self.ADMIN_PROBE_PATTERNS,
+            ]
+        )
+        if attack_pattern_score > 0:
+            return False
+
+        decoded_path = unquote(path.lower())
+        if "/api/v1/_submissions" in decoded_path or "/api/v1/submissions" in decoded_path:
+            allowed_keys = {"status", "status[]", "assignedTo", "searchPhrase", "count", "offset", "_"}
+            query_keys = {key for key, _ in parse_qsl(query, keep_blank_values=True)}
+            return bool(query_keys) and query_keys.issubset(allowed_keys)
+
+        if str(data.get("method", "GET")).upper() == "GET":
+            route = self._ojs_route_without_context(decoded_path)
+            public_exact_routes = {
+                "",
+                "index",
+                "about",
+                "search",
+                "issue/current",
+                "issue/archive",
+                "catalog/category",
+                "information/readers",
+                "information/authors",
+                "information/librarians",
+                "login",
+                "user/register",
+                "user/lostPassword",
+            }
+            if route in public_exact_routes:
+                return True
+            if route.startswith("about/"):
+                return True
+            if route.startswith("search/"):
+                return True
+            if route.startswith("issue/archive/"):
+                return True
+            if route.startswith("article/view/") or route.startswith("article/download/"):
+                route_parts = route.split("/")
+                return len(route_parts) >= 3 and all(part.isdigit() for part in route_parts[2:])
+
+        return False
+
+    def _ojs_route_without_context(self, decoded_path: str) -> str:
+        parts = [part for part in decoded_path.strip("/").split("/") if part]
+        if not parts:
+            return ""
+
+        if parts[0] == "index.php":
+            return "/".join(parts[2:]) if len(parts) >= 2 else ""
+
+        return "/".join(parts[1:]) if len(parts) >= 2 else parts[0]
 
     def _normalize_path_query(self, path: str, query: str) -> tuple[str, str]:
         """Split query out of mirrored X-Original-Uri values when needed."""
@@ -240,6 +327,28 @@ class FeatureExtractor:
 
     def _score_patterns(self, text: str, patterns: list[str]) -> int:
         return sum(1 for pattern in patterns if pattern.lower() in text)
+
+    def _normalize_redacted_body(self, body: str) -> str:
+        return re.sub(r"\*{3}REDACTED\*{3}", "redacted", body, flags=re.IGNORECASE)
+
+    def _has_suspicious_url_encoding(self, encoded_text: str, pattern_scores: dict[str, int]) -> int:
+        """Treat benign form encoding as normal, but keep encoded attack payloads suspicious."""
+        if "%" not in encoded_text:
+            return 0
+
+        encoded_lower = encoded_text.lower()
+        if any(token in encoded_lower for token in self.SUSPICIOUS_ENCODED_TOKENS):
+            return 1
+
+        attack_score_keys = [
+            'sql_injection_score',
+            'xss_score',
+            'command_injection_score',
+            'path_traversal_score',
+            'sensitive_file_score',
+            'admin_probe_score',
+        ]
+        return 1 if any(pattern_scores.get(key, 0) > 0 for key in attack_score_keys) else 0
 
     def _encode_method(self, method: str) -> int:
         methods = {

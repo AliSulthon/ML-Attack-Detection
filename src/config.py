@@ -25,8 +25,13 @@ class Config:
     # ========== Model Configuration ==========
     MODEL_PATH = os.getenv(
         "MODEL_PATH",
-        "models/attack-detection-v0.2.0.pkl"
+        "models/attack-detection-v0.3.7.pkl"
     )
+
+    ATTACK_PROBABILITY_THRESHOLD = float(os.getenv(
+        "ATTACK_PROBABILITY_THRESHOLD",
+        "0.55"
+    ))
     
     # Attack Classification Model
     ATTACK_CLASSIFIER_MODEL_PATH = os.getenv(
@@ -114,7 +119,7 @@ class Config:
     
     PROCESSED_DATA_DIR = os.getenv(
         "PROCESSED_DATA_DIR",
-        "data/processed/v0.1.1"
+        "data/processed/v0.3.7"
     )
     
     # ========== Environment Detection ==========

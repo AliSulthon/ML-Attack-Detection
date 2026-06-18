@@ -24,8 +24,10 @@ class AttackPredictor:
         """
         self.model = model
         self.features = self._resolve_feature_names()
+        self.attack_threshold = config.ATTACK_PROBABILITY_THRESHOLD
         
         logger.info(f"AttackPredictor initialized with {len(self.features)} features")
+        logger.info(f"Attack probability threshold: {self.attack_threshold:.2f}")
         logger.debug(f"Features: {self.features}")
 
     def _resolve_feature_names(self) -> list:
@@ -79,7 +81,18 @@ class AttackPredictor:
             # Select features in correct order
             X = df[self.features]
             
-            # Make prediction
+            if hasattr(self.model, 'predict_proba'):
+                proba = self.model.predict_proba(X)[0]
+                attack_probability = float(proba[1])
+                prediction = 1 if attack_probability >= self.attack_threshold else 0
+                logger.debug(
+                    "Prediction made: %s (attack_probability=%.4f, threshold=%.2f)",
+                    prediction,
+                    attack_probability,
+                    self.attack_threshold,
+                )
+                return prediction
+
             pred = self.model.predict(X)
             prediction = int(pred[0])
             

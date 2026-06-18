@@ -9,8 +9,9 @@ services:
       - "9999:8000"
     environment:
       # ========== Model & Data Configuration ==========
-      - MODEL_PATH=/app/models/attack-detection-v0.2.0.pkl
-      - PROCESSED_DATA_DIR=/app/data/processed/v0.2.0
+      - MODEL_PATH=/app/models/attack-detection-v0.3.7.pkl
+      - ATTACK_PROBABILITY_THRESHOLD=0.55
+      - PROCESSED_DATA_DIR=/app/data/processed/v0.3.7
 
       # ========== Server Configuration ==========
       - GRPC_PORT=50051

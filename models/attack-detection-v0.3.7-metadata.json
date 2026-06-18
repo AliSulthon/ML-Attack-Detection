@@ -1,0 +1,173 @@
+{
+  "model_name": "XGBoost raw HTTP request detector",
+  "version": "v0.3.7",
+  "created_at": "2026-06-18T04:36:18.499808+00:00",
+  "model_path": "models/attack-detection-v0.3.7.pkl",
+  "feature_count": 32,
+  "feature_names": [
+    "method_encoded",
+    "path_length",
+    "path_depth",
+    "path_special_chars",
+    "path_encoded_chars",
+    "query_length",
+    "query_param_count",
+    "query_special_chars",
+    "suspicious_path",
+    "header_count",
+    "user_agent_length",
+    "suspicious_headers",
+    "body_length",
+    "body_contains_code",
+    "body_special_chars_ratio",
+    "sql_injection_score",
+    "xss_score",
+    "command_injection_score",
+    "path_traversal_score",
+    "sensitive_file_score",
+    "admin_probe_score",
+    "has_url_encoding",
+    "has_double_encoding",
+    "has_directory_traversal",
+    "has_script_tag",
+    "has_command_injection",
+    "has_sensitive_file_access",
+    "attack_signature_score",
+    "hour",
+    "day_of_week",
+    "is_business_hours",
+    "is_night_time"
+  ],
+  "attack_probability_threshold": 0.55,
+  "dataset_rows": 70301,
+  "label_counts": {
+    "Normal": 42047,
+    "Attack": 28254
+  },
+  "source_counts": {
+    "csic_anomalous": {
+      "0": 0,
+      "1": 25065
+    },
+    "csic_normal": {
+      "0": 36000,
+      "1": 0
+    },
+    "ojs_labeled": {
+      "0": 3287,
+      "1": 3125
+    },
+    "synthetic_ojs_attack": {
+      "0": 0,
+      "1": 64
+    },
+    "synthetic_ojs_normal": {
+      "0": 2760,
+      "1": 0
+    }
+  },
+  "metrics": {
+    "accuracy": 0.8948,
+    "precision": 0.8282,
+    "recall": 0.9315,
+    "f1_score": 0.8768,
+    "roc_auc": 0.9701,
+    "attack_probability_threshold": 0.55,
+    "true_negatives": 7318,
+    "false_positives": 1092,
+    "false_negatives": 387,
+    "true_positives": 5264
+  },
+  "smoke_tests": [
+    {
+      "name": "normal_ojs_search",
+      "expected": 0,
+      "prediction": 0,
+      "attack_probability": 0.0002,
+      "passed": true
+    },
+    {
+      "name": "normal_ojs_about",
+      "expected": 0,
+      "prediction": 0,
+      "attack_probability": 0.0,
+      "passed": true
+    },
+    {
+      "name": "normal_ojs_login_get",
+      "expected": 0,
+      "prediction": 0,
+      "attack_probability": 0.0,
+      "passed": true
+    },
+    {
+      "name": "normal_ojs_journal_index",
+      "expected": 0,
+      "prediction": 0,
+      "attack_probability": 0.001,
+      "passed": true
+    },
+    {
+      "name": "normal_ojs_journal_about",
+      "expected": 0,
+      "prediction": 0,
+      "attack_probability": 0.001,
+      "passed": true
+    },
+    {
+      "name": "normal_ojs_journal_search",
+      "expected": 0,
+      "prediction": 0,
+      "attack_probability": 0.001,
+      "passed": true
+    },
+    {
+      "name": "normal_ojs_login_post",
+      "expected": 0,
+      "prediction": 0,
+      "attack_probability": 0.0001,
+      "passed": true
+    },
+    {
+      "name": "sql_injection",
+      "expected": 1,
+      "prediction": 1,
+      "attack_probability": 0.9999,
+      "passed": true
+    },
+    {
+      "name": "login_sql_injection",
+      "expected": 1,
+      "prediction": 1,
+      "attack_probability": 0.9996,
+      "passed": true
+    },
+    {
+      "name": "xss",
+      "expected": 1,
+      "prediction": 1,
+      "attack_probability": 0.9997,
+      "passed": true
+    },
+    {
+      "name": "path_traversal",
+      "expected": 1,
+      "prediction": 1,
+      "attack_probability": 0.9996,
+      "passed": true
+    },
+    {
+      "name": "zap_scanner",
+      "expected": 1,
+      "prediction": 1,
+      "attack_probability": 0.9943,
+      "passed": true
+    }
+  ],
+  "notes": [
+    "Trained on raw request features from FeatureExtractor; no scaler/SelectKBest is required at inference.",
+    "CSIC 2010 provides the external HTTP request base; OJS labeled rows and synthetic OJS examples adapt the model to this project.",
+    "IP-derived label leakage features from v0.1.1 are intentionally removed.",
+    "Inference uses attack_probability_threshold=0.55 to reduce borderline OJS false positives."
+  ]
+}
